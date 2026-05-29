@@ -1,20 +1,30 @@
-from . import models
 from sqlalchemy.orm import Session
 from datetime import date, timedelta
-from . import schemas
 
-# CREATE
-def create_contact(db: Session, contact: schemas.ContactCreate):
-    db_contact = models.Contact(**contact.model_dump())
+from . import models, schemas
+from .auth import get_password_hash
+
+
+# ---------------- CONTACTS ----------------
+
+def create_contact(db: Session, contact, user_email: str):
+    user = db.query(models.User).filter(models.User.email == user_email).first()
+
+    db_contact = models.Contact(
+        **contact.model_dump(),
+        owner_id=user.id
+    )
+
     db.add(db_contact)
     db.commit()
     db.refresh(db_contact)
     return db_contact
 
 
-# READ ALL + SEARCH
-def get_contacts(db: Session, search: str = None):
-    query = db.query(models.Contact)
+def get_contacts(db: Session, search: str, user_email: str):
+    user = db.query(models.User).filter(models.User.email == user_email).first()
+
+    query = db.query(models.Contact).filter(models.Contact.owner_id == user.id)
 
     if search:
         query = query.filter(
@@ -26,14 +36,18 @@ def get_contacts(db: Session, search: str = None):
     return query.all()
 
 
-# READ ONE
-def get_contact(db: Session, contact_id: int):
-    return db.query(models.Contact).filter(models.Contact.id == contact_id).first()
+def get_contact(db: Session, contact_id: int, user_email: str):
+    user = db.query(models.User).filter(models.User.email == user_email).first()
+
+    return db.query(models.Contact).filter(
+        models.Contact.id == contact_id,
+        models.Contact.owner_id == user.id
+    ).first()
 
 
-# UPDATE
-def update_contact(db: Session, contact_id: int, contact: schemas.ContactUpdate):
-    db_contact = get_contact(db, contact_id)
+def update_contact(db: Session, contact_id: int, contact, user_email: str):
+    db_contact = get_contact(db, contact_id, user_email)
+
     if not db_contact:
         return None
 
@@ -45,9 +59,9 @@ def update_contact(db: Session, contact_id: int, contact: schemas.ContactUpdate)
     return db_contact
 
 
-# DELETE
-def delete_contact(db: Session, contact_id: int):
-    db_contact = get_contact(db, contact_id)
+def delete_contact(db: Session, contact_id: int, user_email: str):
+    db_contact = get_contact(db, contact_id, user_email)
+
     if not db_contact:
         return None
 
@@ -56,18 +70,40 @@ def delete_contact(db: Session, contact_id: int):
     return db_contact
 
 
-# BIRTHDAYS (7 days)
-def get_upcoming_birthdays(db: Session):
+def get_upcoming_birthdays(db: Session, user_email: str):
+    user = db.query(models.User).filter(models.User.email == user_email).first()
+
     today = date.today()
     in_7_days = today + timedelta(days=7)
 
-    contacts = db.query(models.Contact).all()
+    contacts = db.query(models.Contact).filter(models.Contact.owner_id == user.id).all()
 
     result = []
     for c in contacts:
-        bday_this_year = c.birthday.replace(year=today.year)
-
-        if today <= bday_this_year <= in_7_days:
+        bday = c.birthday.replace(year=today.year)
+        if today <= bday <= in_7_days:
             result.append(c)
 
     return result
+
+
+# ---------------- USERS ----------------
+
+def get_user_by_email(db: Session, email: str):
+    return db.query(models.User).filter(models.User.email == email).first()
+
+
+def create_user(db: Session, user):
+    hashed = get_password_hash(user.password)
+
+    db_user = models.User(
+        email=user.email,
+        password=hashed,
+        is_verified=False
+    )
+
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+
+    return db_user

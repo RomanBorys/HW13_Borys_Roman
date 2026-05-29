@@ -2,6 +2,8 @@ from pydantic import BaseModel, EmailStr
 from datetime import date
 from typing import Optional
 
+
+
 class ContactBase(BaseModel):
     first_name: str
     last_name: str
@@ -16,16 +18,30 @@ class ContactCreate(ContactBase):
 
 
 class ContactUpdate(BaseModel):
-    first_name: Optional[str]
-    last_name: Optional[str]
-    email: Optional[EmailStr]
-    phone: Optional[str]
-    birthday: Optional[date]
-    extra_data: Optional[str]
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    phone: Optional[str] = None
+    birthday: Optional[date] = None
+    extra_data: Optional[str] = None
 
 
 class ContactResponse(ContactBase):
     id: int
+
+    class Config:
+        from_attributes = True
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserResponse(BaseModel):
+    id: int
+    email: EmailStr
+    is_verified: bool
 
     class Config:
         from_attributes = True
