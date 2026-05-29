@@ -1,11 +1,10 @@
 from sqlalchemy.orm import Session
 from datetime import date, timedelta
+import uuid
 
 from . import models, schemas
+from .models import User
 from .auth import get_password_hash
-
-
-# ---------------- CONTACTS ----------------
 
 def create_contact(db: Session, contact, user_email: str):
     user = db.query(models.User).filter(models.User.email == user_email).first()
@@ -87,23 +86,30 @@ def get_upcoming_birthdays(db: Session, user_email: str):
     return result
 
 
-# ---------------- USERS ----------------
 
 def get_user_by_email(db: Session, email: str):
     return db.query(models.User).filter(models.User.email == email).first()
 
 
-def create_user(db: Session, user):
-    hashed = get_password_hash(user.password)
+def create_user(db, user):
 
-    db_user = models.User(
+    hashed_password = get_password_hash(user.password)
+
+    verification_token = str(uuid.uuid4())
+
+    db_user = User(
         email=user.email,
-        password=hashed,
-        is_verified=False
+        password=hashed_password,
+        verification_token=verification_token
     )
 
     db.add(db_user)
     db.commit()
     db.refresh(db_user)
+
+    print(
+        f"Verify email: "
+        f"http://127.0.0.1:8000/auth/verify/{verification_token}"
+    )
 
     return db_user

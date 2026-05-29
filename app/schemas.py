@@ -45,3 +45,12 @@ class UserResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+class UserResponse(BaseModel):
+    id: int
+    email: EmailStr
+    is_verified: bool
+    avatar: Optional[str] = None
+
+    class Config:
+        from_attributes = True
