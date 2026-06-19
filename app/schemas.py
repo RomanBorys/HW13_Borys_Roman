@@ -3,7 +3,6 @@ from datetime import date
 from typing import Optional
 
 
-
 class ContactBase(BaseModel):
     first_name: str
     last_name: str
@@ -46,6 +45,7 @@ class UserResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
 class UserResponse(BaseModel):
     id: int
     email: EmailStr
@@ -54,3 +54,10 @@ class UserResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+class ResetRequest(BaseModel):
+    email: str
+    
+class ResetPassword(BaseModel):
+    token: str
+    new_password: str

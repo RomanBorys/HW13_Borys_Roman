@@ -1,3 +1,5 @@
+from unittest import result
+
 from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File
 from sqlalchemy.orm import Session
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,27 +16,25 @@ from slowapi.middleware import SlowAPIMiddleware
 from . import crud, models, schemas
 from .database import engine
 from .dependencies import get_db
-from .auth import verify_password, create_access_token, get_current_user
+from .auth import get_current_admin, verify_password, create_access_token, get_current_user
 from .cloudinary_config import *
+from pydantic import BaseModel
+from .auth import oauth2_scheme
 
-models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
-# ---------------- RATE LIMIT ----------------
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 
+
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-    return JSONResponse(
-        status_code=429,
-        content={"detail": "Too many requests"}
-    )
+    return JSONResponse(status_code=429, content={"detail": "Too many requests"})
+
 
 app.add_middleware(SlowAPIMiddleware)
 
-# ---------------- CORS ----------------
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -43,24 +43,29 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ---------------- CONTACTS ----------------
+
 @app.post("/contacts", response_model=schemas.ContactResponse, status_code=201)
 def create_contact(
     contact: schemas.ContactCreate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user_email: str = Depends(get_current_user),
 ):
-    return crud.create_contact(db, contact, user)
-
+    return crud.create_contact(db, contact, user_email)
 
 @app.get("/contacts", response_model=list[schemas.ContactResponse])
 def get_contacts(
     search: str = None,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user_email: str = Depends(get_current_user)
 ):
-    return crud.get_contacts(db, search, user)
+    return crud.get_contacts(db, search, user_email)
 
+@app.get("/contacts/upcoming-birthdays", response_model=list[schemas.ContactResponse])
+def upcoming_birthdays(
+    db: Session = Depends(get_db),
+    user_email: str = Depends(get_current_user)
+):
+    return crud.get_upcoming_birthdays(db, user_email)
 
 @app.get("/contacts/{contact_id}", response_model=schemas.ContactResponse)
 def get_contact(
@@ -79,7 +84,7 @@ def update_contact(
     contact_id: int,
     contact: schemas.ContactUpdate,
     db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    user=Depends(get_current_user),
 ):
     updated = crud.update_contact(db, contact_id, contact, user)
     if not updated:
@@ -89,9 +94,7 @@ def update_contact(
 
 @app.delete("/contacts/{contact_id}")
 def delete_contact(
-    contact_id: int,
-    db: Session = Depends(get_db),
-    user=Depends(get_current_user)
+    contact_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)
 ):
     deleted = crud.delete_contact(db, contact_id, user)
     if not deleted:
@@ -99,29 +102,23 @@ def delete_contact(
     return {"message": "deleted"}
 
 
-@app.get("/contacts/birthdays/upcoming", response_model=list[schemas.ContactResponse])
-def birthdays(
-    db: Session = Depends(get_db),
-    user=Depends(get_current_user)
-):
-    return crud.get_upcoming_birthdays(db, user)
 
 
-# ---------------- AUTH ----------------
 @app.post("/auth/register", response_model=schemas.UserResponse, status_code=201)
 def register(user: schemas.UserCreate, db: Session = Depends(get_db)):
     existing = crud.get_user_by_email(db, user.email)
     if existing:
         raise HTTPException(status_code=409, detail="User exists")
 
-    return crud.create_user(db, user)
+    created_user = crud.create_user(db, user)
 
+    created_user.is_verified = True
+    db.commit()
+
+    return created_user
 
 @app.post("/auth/login")
-def login(
-    form: OAuth2PasswordRequestForm = Depends(),
-    db: Session = Depends(get_db)
-):
+def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = crud.get_user_by_email(db, form.username)
 
     if not user:
@@ -135,17 +132,12 @@ def login(
 
     token = create_access_token({"sub": user.email})
 
-    return {
-        "access_token": token,
-        "token_type": "bearer"
-    }
+    return {"access_token": token, "token_type": "bearer"}
 
 
 @app.get("/auth/verify/{token}")
 def verify_email(token: str, db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(
-        models.User.verification_token == token
-    ).first()
+    user = db.query(models.User).filter(models.User.verification_token == token).first()
 
     if not user:
         raise HTTPException(status_code=400, detail="Invalid token")
@@ -157,36 +149,50 @@ def verify_email(token: str, db: Session = Depends(get_db)):
     return {"message": "Email verified"}
 
 
-# ---------------- ME ----------------
-@app.get("/me")
+@app.get("/users/me")
 @limiter.limit("5/minute")
-def me(
-    request: Request,   # ⚠️ ОБОВ'ЯЗКОВО для slowapi
-    user=Depends(get_current_user)
-):
-    return {
-        "email": user.email
-    }
+def me(request: Request, user=Depends(get_current_user)):
+    return {"email": user}
 
 
-# ---------------- AVATAR ----------------
 @app.post("/upload-avatar", status_code=201)
 def upload_avatar(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    user_email=Depends(get_current_user)
+    admin=Depends(get_current_admin),
 ):
-    user = crud.get_user_by_email(db, user_email)
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    if not user.is_verified:
-        raise HTTPException(status_code=401, detail="Email not verified")
-
     result = cloudinary.uploader.upload(file.file)
 
-    user.avatar = result["secure_url"]
-    db.commit()
+    admin.avatar = result["secure_url"]
 
-    return {"avatar_url": user.avatar}
+    db.commit()
+    db.refresh(admin)
+
+    return {"avatar_url": admin.avatar}
+
+@app.post("/auth/forgot-password")
+def forgot_password_route(email: str, db: Session = Depends(get_db)):
+    result = crud.forgot_password(db, email)
+
+    if not result:
+        raise HTTPException(404, "User not found")
+
+    return {"message": "Reset link sent (check console)"}
+
+@app.post("/auth/request-reset")
+def request_reset(data: schemas.ResetRequest, db: Session = Depends(get_db)):
+    token = crud.create_reset_token(db, data.email)
+
+    if not token:
+        raise HTTPException(404, "User not found")
+
+    return {"message": "Reset link sent"}
+
+@app.post("/auth/reset-password")
+def reset_password(data: schemas.ResetPassword, db: Session = Depends(get_db)):
+    user = crud.reset_password(db, data.token, data.new_password)
+
+    if not user:
+        raise HTTPException(400, "Invalid token")
+
+    return {"message": "Password updated successfully"}

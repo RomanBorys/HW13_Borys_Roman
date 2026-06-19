@@ -16,6 +16,11 @@ class User(Base):
     avatar = Column(String, nullable=True)
 
     verification_token = Column(String, nullable=True)
+    
+    role = Column(String, default="user")
+    
+    reset_token = Column(String, nullable=True)
+
 
 class Contact(Base):
     __tablename__ = "contacts"
